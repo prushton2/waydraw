@@ -44,6 +44,7 @@ pub enum IncomingWorkerEvent {
 
 #[derive(Clone, Debug)]
 pub enum IncomingEvent {
+    Timeout,
     WorkerEvent(IncomingWorkerEvent),
     P2p(protocol::FromBytes),
 }
@@ -228,7 +229,7 @@ async fn session(
     let mut input: Box<dyn input::Input> = Box::new(input::DummyInput::new());
     #[cfg(not(debug_assertions))]
     let mut input: Box<dyn input::Input> = Box::new(input::EnigoInput::new());
-
+    
     let heartbeat = Heartbeat::new(
         std::time::Duration::from_secs(5),
         std::time::Duration::from_secs(1),
@@ -239,15 +240,21 @@ async fn session(
 
     loop {
         let event = tokio::select! {
-            cmd = cmd_rx.next() => match cmd {
+            cmd = cmd_rx.next() => match cmd { // event from UI
                 Some(t) => IncomingEvent::WorkerEvent(t),
                 None => break, // UI dropped the sender, stop the worker
             },
-            cmd = p2p.read() => match cmd {
+            cmd = p2p.read() => match cmd { // event from peer
                 Ok(t) => IncomingEvent::P2p(FromBytes::parse(&t)),
                 Err(e) => return e.to_string(),
             },
+            // Its important to release the keys, so set a limit on how long we can wait for a message
+            _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => { 
+                IncomingEvent::Timeout
+            },
         };
+
+        input.release_held_keys_for(std::time::Duration::from_secs(5));
 
         match event {
             IncomingEvent::WorkerEvent(IncomingWorkerEvent::Frame(frame_arc)) => {
@@ -331,6 +338,7 @@ async fn session(
                 client_info.window_height = h;
             }
             IncomingEvent::P2p(_) => {}
+            IncomingEvent::Timeout => {}
         }
     }
     String::from("Failsafe return")

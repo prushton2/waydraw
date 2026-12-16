@@ -9,6 +9,7 @@ pub trait Input: Send {
     fn move_mouse(&mut self, x: i32, y: i32);
     fn click_mouse(&mut self, button: MouseButton, state: MouseState);
     fn key_event(&mut self, key: Key, state: KeyState);
+    fn release_held_keys_for(&mut self, duration: std::time::Duration);
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
@@ -29,7 +30,7 @@ pub enum KeyState {
     Pressed,
 }
 
-#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Hash, Eq)]
 pub enum Key {
     Unicode(char),
     Named(Named),
@@ -37,7 +38,7 @@ pub enum Key {
     None,
 }
 
-#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Hash, Eq)]
 pub enum Named {
     Escape,
     Home,

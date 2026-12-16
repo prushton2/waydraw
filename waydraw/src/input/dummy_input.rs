@@ -30,4 +30,8 @@ impl super::Input for DummyInput {
     fn key_event(&mut self, key: super::Key, state: super::KeyState) {
         println!("Key {:?} {:?}", key, state)
     }
+
+    fn release_held_keys_for(&mut self, _duration: std::time::Duration) {
+        println!("release held keys")
+    }
 }
