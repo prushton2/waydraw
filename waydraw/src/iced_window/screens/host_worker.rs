@@ -229,7 +229,7 @@ async fn session(
     let mut input: Box<dyn input::Input> = Box::new(input::DummyInput::new());
     #[cfg(not(debug_assertions))]
     let mut input: Box<dyn input::Input> = Box::new(input::EnigoInput::new());
-    
+
     let heartbeat = Heartbeat::new(
         std::time::Duration::from_secs(5),
         std::time::Duration::from_secs(1),
@@ -249,7 +249,7 @@ async fn session(
                 Err(e) => return e.to_string(),
             },
             // Its important to release the keys, so set a limit on how long we can wait for a message
-            _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => { 
+            _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
                 IncomingEvent::Timeout
             },
         };

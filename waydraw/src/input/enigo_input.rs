@@ -44,7 +44,7 @@ impl super::Input for EnigoInput {
     }
 
     fn key_event(&mut self, key: super::Key, state: super::KeyState) {
-        let now = std::time::Instant::now().into();
+        let now = std::time::Instant::now();
 
         match state {
             super::KeyState::Pressed => self.held_keys.insert(key, now),
