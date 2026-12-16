@@ -1,13 +1,17 @@
+use std::{collections::HashMap, time::Instant};
+
 use enigo::{Button, Coordinate::Abs, Enigo, Keyboard, Mouse, Settings};
 
 pub struct EnigoInput {
     enigo: Enigo,
+    held_keys: HashMap<super::Key, Instant>,
 }
 
 impl EnigoInput {
     pub fn new() -> Self {
         Self {
             enigo: Enigo::new(&Settings::default()).unwrap(),
+            held_keys: [].into(),
         }
     }
 }
@@ -16,6 +20,7 @@ impl Default for EnigoInput {
     fn default() -> Self {
         Self {
             enigo: Enigo::new(&Settings::default()).unwrap(),
+            held_keys: [].into(),
         }
     }
 }
@@ -38,9 +43,14 @@ impl super::Input for EnigoInput {
         self.enigo.move_mouse(x, y, Abs).unwrap();
     }
 
-    //BUG Keys can remain held on host if client tabs away or disconnects.
-    // This issue will remain unresolved until i have a "release all held keys" method
     fn key_event(&mut self, key: super::Key, state: super::KeyState) {
+        let now = std::time::Instant::now();
+
+        match state {
+            super::KeyState::Pressed => self.held_keys.insert(key, now),
+            super::KeyState::Released => self.held_keys.remove(&key),
+        };
+
         if let Ok(key) = key.try_into() {
             let _ = self.enigo.key(
                 key,
@@ -50,5 +60,18 @@ impl super::Input for EnigoInput {
                 },
             );
         }
+    }
+
+    fn release_held_keys_for(&mut self, duration: std::time::Duration) {
+        self.held_keys.retain(|key, held_at| {
+            if held_at.elapsed() >= duration {
+                if let Ok(key) = (*key).try_into() {
+                    let _ = self.enigo.key(key, enigo::Direction::Release);
+                }
+                false
+            } else {
+                true
+            }
+        });
     }
 }
