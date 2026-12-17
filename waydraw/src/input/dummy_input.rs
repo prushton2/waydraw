@@ -2,14 +2,14 @@ use std::{collections::HashMap, time::Instant};
 
 #[derive(Default)]
 pub struct DummyInput {
-    held_keys: HashMap<super::Key, Instant>
+    held_keys: HashMap<super::Key, Instant>,
 }
 
 #[allow(dead_code)]
 impl DummyInput {
     pub fn new() -> Self {
         Self {
-            held_keys: [].into()
+            held_keys: [].into(),
         }
     }
 }
@@ -38,14 +38,13 @@ impl super::Input for DummyInput {
 
         match state {
             super::KeyState::Pressed => self.held_keys.insert(key, std::time::Instant::now()),
-            super::KeyState::Released => self.held_keys.remove(&key)
+            super::KeyState::Released => self.held_keys.remove(&key),
         };
     }
 
     fn release_held_keys_for(&mut self, duration: std::time::Duration) {
         self.held_keys.retain(|key, held_at| {
             if held_at.elapsed() >= duration {
-                let key = super::Key::try_from(*key).unwrap();
                 println!("Key {:?} {:?}", key, super::KeyState::Released);
 
                 false
