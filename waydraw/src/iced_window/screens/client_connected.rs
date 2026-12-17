@@ -336,7 +336,7 @@ struct KeyQueue {
 }
 
 impl KeyQueue {
-    pub fn new() -> Self {
+    fn new() -> Self {
         Self {
             queue: Arc::new(Mutex::new(vec![])),
             queue_condvar: Arc::new(Condvar::new()),
@@ -345,11 +345,15 @@ impl KeyQueue {
         }
     }
 
-    pub fn start_key_process_thread<T: Send + 'static>(
+    fn start_key_process_thread<T: Send + 'static>(
         &mut self,
         sender: Sender<T>,
         build_event: fn(input::Key, input::KeyState) -> T,
     ) {
+        if self.process_thread.is_some() {
+            return
+        }
+
         self.process_thread_active
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.process_thread = Some(Self::create_key_process_thread(
@@ -361,7 +365,7 @@ impl KeyQueue {
         ));
     }
 
-    pub fn send_key_event(&self, key: input::Key, state: input::KeyState) {
+    fn send_key_event(&self, key: input::Key, state: input::KeyState) {
         if self
             .process_thread_active
             .load(std::sync::atomic::Ordering::Relaxed)
