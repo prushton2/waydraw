@@ -1,28 +1,31 @@
-use fast_image_resize::Resizer;
-use fast_image_resize::images::{Image, ImageRef};
-use iced::futures::SinkExt;
-use iced::widget::{button, column, image, text, text_input};
-use iced::{Alignment, Length};
+use fast_image_resize::{
+    Resizer,
+    images::{Image, ImageRef},
+};
 use iced::{
-    Task,
-    futures::channel::mpsc::Sender,
-    widget::{MouseArea, container, row, space, stack},
+    Alignment, Length, Task,
+    futures::{SinkExt, channel::mpsc::Sender},
+    widget::{MouseArea, button, column, container, image, row, space, stack, text, text_input},
 };
 use iced_core::image::Allocation;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Condvar, Mutex};
+
+use std::sync::{Arc, Condvar, Mutex, atomic::AtomicBool};
+
 use std::thread::JoinHandle;
 
-use crate::iced_window::screens::client_worker::{IncomingWorkerEvent, OutgoingWorkerEvent};
-use crate::iced_window::{Message, screens};
-use crate::iced_window::{Screen, styles};
-use crate::input::{Key, KeyState, MouseButton, MouseState};
+use crate::iced_window::{
+    Message, Screen, screens,
+    screens::client_worker::{IncomingWorkerEvent, OutgoingWorkerEvent},
+    styles,
+};
+
+use crate::input;
 use crate::p2p::protocol;
 
 #[derive(Clone)]
 pub enum ClientConnectedMessage {
     WorkerEvent(OutgoingWorkerEvent),
-    MouseClick(MouseButton, MouseState),
+    MouseClick(input::MouseButton, input::MouseState),
     KeyEvent(iced::keyboard::Event),
     MouseMove(i32, i32),
     WindowResize(usize, usize),
@@ -33,16 +36,12 @@ pub enum ClientConnectedMessage {
 pub struct ClientConnected {
     pub key: String,
     pub pin: String,
+
     error: String,
     sender: Option<Sender<IncomingWorkerEvent>>,
     server_info: Option<protocol::ServerHello>,
     image_allocation: Option<iced_core::image::Allocation>,
-
-    // pub key_thread
-    key_queue: Arc<Mutex<Vec<(Key, KeyState)>>>,
-    key_queue_condvar: Arc<Condvar>,
-    key_process_thread_active: Arc<AtomicBool>,
-    key_process_thread: Option<JoinHandle<()>>,
+    key_queue: KeyQueue,
 }
 
 impl ClientConnected {
@@ -54,11 +53,7 @@ impl ClientConnected {
             sender: None,
             server_info: None,
             image_allocation: None,
-
-            key_queue: Arc::new(Mutex::new(vec![])),
-            key_queue_condvar: Arc::new(Condvar::new()),
-            key_process_thread_active: Arc::new(AtomicBool::from(false)),
-            key_process_thread: None,
+            key_queue: KeyQueue::new(),
         }
     }
 
@@ -68,34 +63,6 @@ impl ClientConnected {
 
     pub fn from_pin(pin: String) -> Self {
         Self::new(pin, String::from(""))
-    }
-
-    fn key_process_thread(
-        mut sender: Sender<IncomingWorkerEvent>,
-        condvar: Arc<Condvar>,
-        queue: Arc<Mutex<Vec<(Key, KeyState)>>>,
-        active: Arc<AtomicBool>,
-    ) -> JoinHandle<()> {
-        std::thread::Builder::new()
-            .name("Key Process Thread".to_owned())
-            .spawn(move || {
-                let mut lock = queue.lock().unwrap();
-                while active.load(std::sync::atomic::Ordering::Relaxed) {
-                    if lock.is_empty() {
-                        lock = condvar.wait(lock).unwrap();
-                    }
-
-                    while !lock.is_empty() && active.load(std::sync::atomic::Ordering::Relaxed) {
-                        let (key, state) = lock.remove(0);
-
-                        let send = sender.send(IncomingWorkerEvent::KeyEvent(key, state));
-                        drop(lock);
-                        let _ = iced::futures::executor::block_on(send);
-                        lock = queue.lock().unwrap();
-                    }
-                }
-            })
-            .unwrap()
     }
 
     pub fn update(
@@ -117,15 +84,9 @@ impl ClientConnected {
                     OutgoingWorkerEvent::Ready(t) => {
                         self.sender = Some(t.clone());
 
-                        self.key_process_thread_active
-                            .store(true, std::sync::atomic::Ordering::Relaxed);
-
-                        self.key_process_thread = Some(Self::key_process_thread(
-                            t,
-                            self.key_queue_condvar.clone(),
-                            self.key_queue.clone(),
-                            self.key_process_thread_active.clone(),
-                        ));
+                        self.key_queue.start_key_process_thread(t, |key, state| {
+                            IncomingWorkerEvent::KeyEvent(key, state)
+                        });
                     }
                     OutgoingWorkerEvent::UpdateKey(key) => self.key = key,
                     OutgoingWorkerEvent::UpdatePin(pin) => self.pin = pin,
@@ -237,13 +198,7 @@ impl ClientConnected {
                     _ => return Task::none(),
                 };
 
-                if self
-                    .key_process_thread_active
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                {
-                    self.key_queue.lock().unwrap().push((key, state));
-                    self.key_queue_condvar.notify_all();
-                }
+                self.key_queue.send_key_event(key, state);
 
                 Task::none()
             }
@@ -325,18 +280,27 @@ impl ClientConnected {
                         ClientConnectedMessage::MouseMove(point.x as i32, point.y as i32)
                     ))
                     .on_press(Message::ClientConnectedMessage(
-                        ClientConnectedMessage::MouseClick(MouseButton::Left, MouseState::Pressed)
+                        ClientConnectedMessage::MouseClick(
+                            input::MouseButton::Left,
+                            input::MouseState::Pressed
+                        )
                     ))
                     .on_release(Message::ClientConnectedMessage(
-                        ClientConnectedMessage::MouseClick(MouseButton::Left, MouseState::Released)
+                        ClientConnectedMessage::MouseClick(
+                            input::MouseButton::Left,
+                            input::MouseState::Released
+                        )
                     ))
                     .on_right_press(Message::ClientConnectedMessage(
-                        ClientConnectedMessage::MouseClick(MouseButton::Right, MouseState::Pressed)
+                        ClientConnectedMessage::MouseClick(
+                            input::MouseButton::Right,
+                            input::MouseState::Pressed
+                        )
                     ))
                     .on_right_release(Message::ClientConnectedMessage(
                         ClientConnectedMessage::MouseClick(
-                            MouseButton::Right,
-                            MouseState::Released
+                            input::MouseButton::Right,
+                            input::MouseState::Released
                         )
                     )),
                 match self.image_allocation.as_ref() {
@@ -364,14 +328,87 @@ impl ClientConnected {
     }
 }
 
-impl Drop for ClientConnected {
+struct KeyQueue {
+    queue: Arc<Mutex<Vec<(input::Key, input::KeyState)>>>,
+    queue_condvar: Arc<Condvar>,
+    process_thread_active: Arc<AtomicBool>,
+    process_thread: Option<JoinHandle<()>>,
+}
+
+impl KeyQueue {
+    pub fn new() -> Self {
+        Self {
+            queue: Arc::new(Mutex::new(vec![])),
+            queue_condvar: Arc::new(Condvar::new()),
+            process_thread_active: Arc::new(AtomicBool::from(false)),
+            process_thread: None,
+        }
+    }
+
+    pub fn start_key_process_thread<T: Send + 'static>(
+        &mut self,
+        sender: Sender<T>,
+        build_event: fn(input::Key, input::KeyState) -> T,
+    ) {
+        self.process_thread_active
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.process_thread = Some(Self::create_key_process_thread(
+            sender,
+            build_event,
+            self.queue_condvar.clone(),
+            self.queue.clone(),
+            self.process_thread_active.clone(),
+        ));
+    }
+
+    pub fn send_key_event(&self, key: input::Key, state: input::KeyState) {
+        if self
+            .process_thread_active
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            self.queue.lock().unwrap().push((key, state));
+            self.queue_condvar.notify_all();
+        }
+    }
+
+    fn create_key_process_thread<T: Send + 'static>(
+        mut sender: Sender<T>,
+        build_event: fn(input::Key, input::KeyState) -> T,
+        condvar: Arc<Condvar>,
+        queue: Arc<Mutex<Vec<(input::Key, input::KeyState)>>>,
+        active: Arc<AtomicBool>,
+    ) -> JoinHandle<()> {
+        std::thread::Builder::new()
+            .name("Key Process Thread".to_owned())
+            .spawn(move || {
+                let mut lock = queue.lock().unwrap();
+                while active.load(std::sync::atomic::Ordering::Relaxed) {
+                    if lock.is_empty() {
+                        lock = condvar.wait(lock).unwrap();
+                    }
+
+                    while !lock.is_empty() && active.load(std::sync::atomic::Ordering::Relaxed) {
+                        let (key, state) = lock.remove(0);
+
+                        let send = sender.send(build_event(key, state));
+                        drop(lock);
+                        let _ = iced::futures::executor::block_on(send);
+                        lock = queue.lock().unwrap();
+                    }
+                }
+            })
+            .unwrap()
+    }
+}
+
+impl Drop for KeyQueue {
     fn drop(&mut self) {
         // Lock forces the key thread to be in the middle of a condvar wait. Then we set the thread to inactive, release the lock,
         // and tell the condvar to continue. This forces the thread to continue and die after seeing the active set to false.
-        let lock = self.key_queue.lock();
-        self.key_process_thread_active
+        let lock = self.queue.lock();
+        self.process_thread_active
             .store(false, std::sync::atomic::Ordering::Relaxed);
         drop(lock);
-        self.key_queue_condvar.notify_all();
+        self.queue_condvar.notify_all();
     }
 }
