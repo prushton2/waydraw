@@ -351,7 +351,7 @@ impl KeyQueue {
         build_event: fn(input::Key, input::KeyState) -> T,
     ) {
         if self.process_thread.is_some() {
-            return
+            return;
         }
 
         self.process_thread_active
