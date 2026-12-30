@@ -1,0 +1,46 @@
+name: Publish keyserver image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - keyserver/**
+      - .github/workflows/deploy-keyserver.yaml
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Determine version
+        id: version
+        run: |
+          version=$(grep -m1 '^version' keyserver/Cargo.toml | cut -d'"' -f2)
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}/keyserver
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.tag }}
+            type=sha
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: keyserver
+          push: ${{ !env.ACT }}   # build-only under act, like create-release.yaml
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
